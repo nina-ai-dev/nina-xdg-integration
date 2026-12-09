@@ -7,8 +7,12 @@ with a cookie) and the top bar's tray host (a StatusNotifierWatcher, as GNOME's 
   2. its tray icon registered with the top bar
   3. its window's close hides it: still running, in the tray
   4. opened again from the app grid: the same one shown, no second
-  5. Quit from the tray: it ends
-  6. CONTROL: no tray host in the top bar: closing its window ends it (never hidden where nothing shows it)
+  5. she wakes (her panel's events): her window comes on screen by itself, from the tray
+  6. she sleeps: her window goes back to the tray HIDE_S later, not before
+  7. she sleeps while the person moves the mouse in her window: it stays; HIDE_S after they stop, it goes
+  8. CONTROL: opened by the person while she sleeps: it stays (only a window she brought up goes by itself)
+  9. Quit from the tray: it ends
+  10. CONTROL: no tray host in the top bar: closing its window ends it (never hidden where nothing shows it)
 """
 import http.server
 import os
@@ -23,13 +27,42 @@ from gi.repository import Gio, GLib
 TOKEN = "f" * 64
 PORT = 18770
 seen = []  # her panel's requests: (path, cookie)
+awake = threading.Condition()
+state = {"awake": False, "n": 0}  # her state, as the test sets it; n counts the changes
+HIDE_S = 5
+
+
+def set_awake(a):
+    with awake:
+        state["awake"], state["n"] = a, state["n"] + 1
+        awake.notify_all()
 
 
 class Panel(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         cookie = self.headers.get("Cookie", "")
         seen.append((self.path, cookie))
-        if self.path == "/?token=" + TOKEN:
+        if self.path == "/api/events":  # her state as an event stream: the token as a header (no page, no cookie)
+            if self.headers.get("Authorization") != "Bearer " + TOKEN:
+                self.send_response(401)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            n = -1
+            try:
+                while True:
+                    with awake:
+                        awake.wait_for(lambda: state["n"] != n, timeout=1)
+                        if state["n"] == n:
+                            continue
+                        n, a = state["n"], state["awake"]
+                    self.wfile.write(b'event: status\ndata: {"floor":"FREEu","awake":%s}\n\n' % (b"true" if a else b"false"))
+                    self.wfile.flush()
+            except OSError:
+                return
+        elif self.path == "/?token=" + TOKEN:
             self.send_response(303)
             self.send_header("Set-Cookie", "nina_panel=%s; Path=/; HttpOnly; SameSite=Strict" % TOKEN)
             self.send_header("Location", "/")
@@ -139,9 +172,47 @@ if second.returncode != 0 or n != "1":
     sys.exit("FAIL: a second launch: exit %d, %s running" % (second.returncode, n))
 print("ok 4 opened again from the app grid: the same window shown, one running")
 
+wait("it listens to her (her events, with its token)", lambda: ("/api/events", "") in seen)
+action("hide")
+wait("hidden", lambda: not visible())
+set_awake(True)
+wait("she woke: her window on screen", visible, secs=5)
+print("ok 5 she woke: her window came on screen by itself")
+
+set_awake(False)
+t = time.time()
+wait("she slept: her window back in the tray", lambda: not visible(), secs=HIDE_S + 4)
+dt = time.time() - t
+if dt < HIDE_S - 0.5:
+    sys.exit("FAIL: hidden %.1fs after she slept, before %ds" % (dt, HIDE_S))
+print("ok 6 she slept: her window went back to the tray %.1fs later" % dt)
+
+set_awake(True)
+wait("she woke again", visible, secs=5)
+wid = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Nina$"], capture_output=True,
+                     text=True).stdout.split()[0]
+set_awake(False)
+t = time.time()
+while time.time() - t < HIDE_S + 3:  # the person at her window, past HIDE_S
+    subprocess.run(["xdotool", "mousemove", "--window", wid, str(100 + int(time.time() * 7) % 300), "200"])
+    ctx.iteration(False)
+    time.sleep(0.4)
+    if not visible():
+        sys.exit("FAIL: hidden while the person was using her window")
+t = time.time()
+wait("the person stopped: her window back in the tray", lambda: not visible(), secs=HIDE_S + 4)
+print("ok 7 asleep, the person at her window: it stayed %ds; %.1fs after they stopped, it went" % (HIDE_S + 3, time.time() - t))
+
+action("show")
+wait("the person opened it", visible)
+time.sleep(HIDE_S + 3)
+if not visible():
+    sys.exit("FAIL: CONTROL: the window the person opened went by itself")
+print("ok 8 CONTROL: opened by the person while she sleeps: it stayed %ds" % (HIDE_S + 3))
+
 action("quit")
 ui.wait(timeout=10)
-print("ok 5 Quit: it ended (exit %d)" % ui.returncode)
+print("ok 9 Quit: it ended (exit %d)" % ui.returncode)
 
 # the tray host leaves: its name given up, as GNOME's extension does when it is turned off (a locked screen)
 bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
@@ -153,5 +224,5 @@ try:
     ui.wait(timeout=10)
 except subprocess.TimeoutExpired:
     sys.exit("FAIL: no tray host, and closing its window hid it")
-print("ok 6 CONTROL: no tray host: closing its window ended it")
+print("ok 10 CONTROL: no tray host: closing its window ended it")
 print("PASS")

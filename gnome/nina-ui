@@ -5,13 +5,21 @@ Her panel is the account's own (nina-core): its address and token are in ~/.conf
 written at her first start. The window opens the panel once with ?token= (the panel keeps it as a cookie and sends
 the page on without it). One window per account: opening it again shows the one there.
 
+It listens to her in the background (her panel's /api/events): when she wakes, her window comes on screen; when she
+is asleep again and no one has touched it for HIDE_S, it goes back to the tray. Only a window she brought up goes back
+by itself: one the person opened (tray, app grid) stays until they close it.
+
   nina-ui            open her window
   nina-ui --hidden   start in the tray only (the session's autostart)
 
 NINA_CONFIG_DIR: where panel.url and panel.token are (default ~/.config/nina; the tests set it).
 """
+import json
 import os
 import sys
+import threading
+import time
+import urllib.request
 
 import gi
 
@@ -28,6 +36,8 @@ except (ValueError, ImportError):
 APP_ID = "live.nina.ui"
 CONFIG = os.environ.get("NINA_CONFIG_DIR") or os.path.join(GLib.get_user_config_dir(), "nina")
 RETRY_S = 3
+HIDE_S = 5  # asleep, and her window untouched this long: it goes back to the tray
+ACTIVITY = {"MOTION_NOTIFY", "BUTTON_PRESS", "KEY_PRESS", "SCROLL", "TOUCH_BEGIN"}
 
 WAITING = """<!doctype html><meta charset=utf-8><body style="background:#111;color:#ddd;font:16px sans-serif;
 display:flex;align-items:center;justify-content:center;height:90vh"><div>%s</div>"""
@@ -50,6 +60,10 @@ class App(Gtk.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.win = self.view = self.tray = None
         self.loaded = False
+        self.awake = None  # as her panel last said
+        self.woke = False  # her window is on screen because she woke (not because the person opened it)
+        self.touched = 0.0  # the person's last input in her window (monotonic)
+        self.slept = 0.0  # when she fell asleep (monotonic)
         for name, fn in (("show", self.show), ("hide", self.hide), ("close-window", self.close_window),
                          ("browser", self.browser), ("quit", self.quit_all)):
             a = Gio.SimpleAction.new(name, None)
@@ -66,6 +80,8 @@ class App(Gtk.Application):
         self.view.connect("load-failed", self.on_load_failed)
         self.win.add(self.view)
         self.win.connect("delete-event", self.on_close)
+        for w in (self.win, self.view):
+            w.connect("event", self.on_input)
         self.view.show()
         self.hold()  # the application lives in the tray while its window is hidden
         if Indicator is not None:
@@ -83,6 +99,49 @@ class App(Gtk.Application):
             self.tray.set_menu(menu)
             self.tray.set_secondary_activate_target(menu.get_children()[0])  # a middle click shows her
         self.load()
+        threading.Thread(target=self.listen, daemon=True).start()
+        GLib.timeout_add(500, self.maybe_hide)
+
+    def listen(self):
+        """Her state, from her panel's event stream (in its own thread; each change handed to the main loop)."""
+        while True:
+            url, token = panel()
+            if url:
+                try:
+                    req = urllib.request.Request(url + "/api/events", headers={"Authorization": "Bearer " + token})
+                    with urllib.request.urlopen(req) as r:
+                        kind = ""
+                        for raw in r:
+                            line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                            if line.startswith("event:"):
+                                kind = line[6:].strip()
+                            elif line.startswith("data:") and kind == "status":
+                                awake = bool(json.loads(line[5:]).get("awake"))
+                                GLib.idle_add(self.on_status, awake)
+                except (OSError, ValueError):
+                    pass
+            time.sleep(RETRY_S)
+
+    def on_status(self, awake):
+        if awake and not self.awake and not self.win.get_visible():
+            self.woke = True
+            self.win.present()
+        if not awake and self.awake:
+            self.slept = time.monotonic()
+        self.awake = awake
+        return False
+
+    def on_input(self, _w, event):
+        if event.get_event_type().value_nick.upper().replace("-", "_") in ACTIVITY:
+            self.touched = time.monotonic()
+        return False
+
+    def maybe_hide(self):
+        if self.woke and self.awake is False and self.win.get_visible() \
+                and time.monotonic() - max(self.slept, self.touched) >= HIDE_S:
+            self.woke = False
+            self.win.hide()
+        return True
 
     def do_command_line(self, cmd):
         if "--hidden" not in cmd.get_arguments()[1:]:
@@ -110,10 +169,12 @@ class App(Gtk.Application):
         GLib.timeout_add_seconds(RETRY_S, self.retry)
         return True
 
-    def show(self):
+    def show(self):  # the person's: it stays until they close it
+        self.woke = False
         self.win.present()
 
     def hide(self):
+        self.woke = False
         self.win.hide()
 
     def tray_shown(self):
@@ -133,6 +194,7 @@ class App(Gtk.Application):
         if not self.tray_shown():  # no tray to come back from: closing ends it
             self.quit_all()
             return False
+        self.woke = False
         self.win.hide()
         return True
 
