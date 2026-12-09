@@ -19,6 +19,9 @@ her voice, rules and settings are nina-core's.
 - **The token:** the window opens her panel once with `?token=`; the panel keeps it as a cookie and goes on without it.
   "Open in a browser" from the tray does the same in the browser.
 - **One window per account:** opening it again shows the one there.
+- **She brings it up:** it listens to her in the background (her panel's event stream, with the token). When she
+  wakes, her window comes on screen; when she is asleep again and no one has touched it for 5 seconds, it goes back to
+  the tray. A window the person opened themselves stays until they close it.
 - **No tray** (no AppIndicator extension in the top bar, or it is off): closing the window ends it, so she is never
   hidden where nothing shows her.
 
@@ -39,9 +42,12 @@ The test runs with stand-ins for her panel (its token, as nina-core's) and for t
 2. its tray icon registers with the top bar;
 3. closing the window hides it; it keeps running in the tray;
 4. opened again from the app grid, the same window is shown and no second one starts;
-5. Quit from the tray ends it.
-
-6. with no tray host in the top bar, closing the window ends it.
+5. when she wakes, her window comes on screen by itself;
+6. when she sleeps, it goes back to the tray 5 seconds later, not before;
+7. while the person moves the mouse in it, it stays; 5 seconds after they stop, it goes;
+8. a window the person opened stays while she sleeps;
+9. Quit from the tray ends it;
+10. with no tray host in the top bar, closing the window ends it.
 
 Passed on Ubuntu 22.04, 24.04 and 26.04 (2026-12-09).
 
