@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Nina
+Comment=Your home and office companion
+Exec=nina-ui
+Icon=live.nina.ui
+Terminal=false
+Categories=Utility;
+SingleMainWindow=true

@@ -1,0 +1,14 @@
+# Every push: the package built, and the window's test in clean containers of each Ubuntu it is for.
+name: test
+on: [push, pull_request]
+jobs:
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04"]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: packaging/build-deb.sh 0.0.0~ci out
+      - run: tests/run.sh "${{ matrix.image }}" out/nina-ui_0.0.0~ci_all.deb | tee log && grep -qx PASS log

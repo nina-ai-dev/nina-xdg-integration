@@ -1,0 +1,141 @@
+#!/usr/bin/python3
+"""nina-ui: Nina's window on a GNOME desktop: her panel in a web view, closed to the top bar's tray, opened from it.
+
+Her panel is the account's own (nina-core): its address and token are in ~/.config/nina (panel.url, panel.token),
+written at her first start. The window opens the panel once with ?token= (the panel keeps it as a cookie and sends
+the page on without it). One window per account: opening it again shows the one there.
+
+  nina-ui            open her window
+  nina-ui --hidden   start in the tray only (the session's autostart)
+
+NINA_CONFIG_DIR: where panel.url and panel.token are (default ~/.config/nina; the tests set it).
+"""
+import os
+import sys
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("WebKit2", "4.1")
+from gi.repository import Gio, GLib, Gtk, WebKit2  # noqa: E402
+
+try:
+    gi.require_version("AyatanaAppIndicator3", "0.1")
+    from gi.repository import AyatanaAppIndicator3 as Indicator  # noqa: E402
+except (ValueError, ImportError):
+    Indicator = None  # no tray: closing the window ends it
+
+APP_ID = "live.nina.ui"
+CONFIG = os.environ.get("NINA_CONFIG_DIR") or os.path.join(GLib.get_user_config_dir(), "nina")
+RETRY_S = 3
+
+WAITING = """<!doctype html><meta charset=utf-8><body style="background:#111;color:#ddd;font:16px sans-serif;
+display:flex;align-items:center;justify-content:center;height:90vh"><div>%s</div>"""
+
+
+def panel():
+    """Her panel's address and token, as her first start wrote them; (None, None) before."""
+    try:
+        with open(os.path.join(CONFIG, "panel.url")) as f:
+            url = f.readline().strip().rstrip("/")
+        with open(os.path.join(CONFIG, "panel.token")) as f:
+            token = f.readline().strip()
+    except OSError:
+        return None, None
+    return (url, token) if url and token else (None, None)
+
+
+class App(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.win = self.view = self.tray = None
+        self.loaded = False
+        for name, fn in (("show", self.show), ("hide", self.hide), ("close-window", self.close_window),
+                         ("browser", self.browser), ("quit", self.quit_all)):
+            a = Gio.SimpleAction.new(name, None)
+            a.connect("activate", lambda _a, _p, fn=fn: fn())
+            self.add_action(a)
+
+    # the first instance only: a second launch reaches do_command_line here and shows the window
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        self.win = Gtk.ApplicationWindow(application=self, title="Nina")
+        self.win.set_default_size(1100, 760)
+        self.win.set_icon_name(APP_ID)
+        self.view = WebKit2.WebView()
+        self.view.connect("load-failed", self.on_load_failed)
+        self.win.add(self.view)
+        self.win.connect("delete-event", self.on_close)
+        self.view.show()
+        self.hold()  # the application lives in the tray while its window is hidden
+        if Indicator is not None:
+            self.tray = Indicator.Indicator.new(APP_ID, APP_ID, Indicator.IndicatorCategory.APPLICATION_STATUS)
+            self.tray.set_title("Nina")
+            self.tray.set_status(Indicator.IndicatorStatus.ACTIVE)
+            menu = Gtk.Menu()
+            for label, fn in (("Show Nina", self.show), ("Hide", self.hide), ("Open in a browser", self.browser),
+                              (None, None), ("Quit", self.quit_all)):
+                item = Gtk.SeparatorMenuItem() if label is None else Gtk.MenuItem(label=label)
+                if fn:
+                    item.connect("activate", lambda _i, fn=fn: fn())
+                menu.append(item)
+            menu.show_all()
+            self.tray.set_menu(menu)
+            self.tray.set_secondary_activate_target(menu.get_children()[0])  # a middle click shows her
+        self.load()
+
+    def do_command_line(self, cmd):
+        if "--hidden" not in cmd.get_arguments()[1:]:
+            self.show()
+        return 0
+
+    def load(self):
+        url, token = panel()
+        if not url:
+            self.view.load_html(WAITING % "Nina has not started in this account yet&hellip;", "about:blank")
+            GLib.timeout_add_seconds(RETRY_S, self.retry)
+            return
+        self.loaded = True
+        self.view.load_uri(url + "/?token=" + token)
+
+    def retry(self):
+        self.loaded = False
+        self.load()
+        return False
+
+    def on_load_failed(self, _view, _event, uri, _err):
+        if uri.startswith("about:"):
+            return False
+        self.view.load_html(WAITING % "Waiting for Nina&hellip;", "about:blank")
+        GLib.timeout_add_seconds(RETRY_S, self.retry)
+        return True
+
+    def show(self):
+        self.win.present()
+
+    def hide(self):
+        self.win.hide()
+
+    def on_close(self, *_):
+        if self.tray is None:  # no tray to come back from
+            self.quit_all()
+            return False
+        self.win.hide()
+        return True
+
+    def close_window(self):  # the window's close, as its title bar's button (tests)
+        self.win.close()
+
+    def browser(self):
+        url, token = panel()
+        if url:
+            Gio.AppInfo.launch_default_for_uri(url + "/?token=" + token, None)
+
+    def quit_all(self):
+        self.release()
+        self.quit()
+
+
+if __name__ == "__main__":
+    GLib.set_prgname(APP_ID)  # its windows' class: the desktop entry's name (live.nina.ui.desktop)
+    sys.exit(App().run(sys.argv))

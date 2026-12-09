@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Nina
+Comment=Nina in the top bar's tray
+Exec=nina-ui --hidden
+Icon=live.nina.ui
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

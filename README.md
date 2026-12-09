@@ -1,0 +1,48 @@
+# nina-xdg-integration
+
+Nina on the Linux desktop: her window, `nina-ui`. GNOME first; KDE later.
+
+`nina-ui` is her panel in a window of its own. It comes from the app grid; closing it keeps her in the top bar's tray,
+where she opens again. It opens the panel of the account's own Nina, the `nina-core` package from
+[nina-live](https://github.com/nina-ai-dev/nina-live/tree/main/packaging/deb), with the account's token. Nothing else:
+her voice, rules and settings are nina-core's.
+
+| | |
+|---|---|
+| `gnome/nina-ui` | the window: GTK 3, WebKitGTK (4.1) and an AppIndicator tray icon, in Python (PyGObject) |
+| `data/` | its app-grid entry, its autostart (into the tray at login), its icon |
+| `packaging/build-deb.sh` | `nina-ui_VERSION_all.deb` |
+| `tests/` | the window as a person meets it, in a clean container |
+
+- **Her panel:** the address and token are read from `~/.config/nina/panel.url` and `panel.token`, which nina-core
+  writes at her first start in the account. Until then the window waits and asks nothing.
+- **The token:** the window opens her panel once with `?token=`; the panel keeps it as a cookie and goes on without it.
+  "Open in a browser" from the tray does the same in the browser.
+- **One window per account:** opening it again shows the one there.
+- **No tray** (a desktop without the AppIndicator extension): closing the window ends it.
+
+The stack is the one in the archive on Ubuntu 22.04, 24.04 and 26.04 and on Debian 12: GTK 4 has no tray, and the
+AppIndicator library is GTK 3's.
+
+## Build and test
+
+```sh
+packaging/build-deb.sh 0.1.0 out/                    # out/nina-ui_0.1.0_all.deb
+tests/run.sh ubuntu:24.04 out/nina-ui_0.1.0_all.deb  # Docker: Xvfb and a D-Bus session of its own
+sudo apt install ./out/nina-ui_0.1.0_all.deb         # with nina-core
+```
+
+The test runs with stand-ins for her panel (its token, as nina-core's) and for the top bar's tray host:
+
+1. with no panel in the account yet, the window waits; once written, it opens her panel with the token once, then its cookie;
+2. its tray icon registers with the top bar;
+3. closing the window hides it; it keeps running in the tray;
+4. opened again from the app grid, the same window is shown and no second one starts;
+5. Quit from the tray ends it.
+
+Passed on Ubuntu 22.04, 24.04 and 26.04 (2026-12-09).
+
+## Licence
+
+Anti-Capitalist Software License v1.4 (LICENSE). Nina's portrait (the icon) is from
+[nina-ha-integration](https://github.com/nina-ai-dev/nina-ha-integration)'s kiosk.
