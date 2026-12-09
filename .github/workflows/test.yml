@@ -11,4 +11,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: packaging/build-deb.sh 0.0.0~ci out
-      - run: tests/run.sh "${{ matrix.image }}" out/nina-ui_0.0.0~ci_all.deb | tee log && grep -qx PASS log
+      - run: tests/run.sh "${{ matrix.image }}" out/nina-ui_0.0.0~ci_all.deb | tee log && [ "$(grep -cx PASS log)" = 2 ]

@@ -11,6 +11,15 @@ by itself: one the person opened (tray, app grid) stays until they close it.
 
   nina-ui            open her window
   nina-ui --hidden   start in the tray only (the session's autostart)
+  nina-ui --kiosk [--idle SECONDS]
+                     her screen on a kiosk (a wall panel; the session is `cage -- nina-ui --kiosk`): her panel
+                     fullscreen, always there, no tray, no close. The screen goes black when she is asleep, no one
+                     has touched it for --idle seconds (300) and the radar sees no one (or there is none); it lights
+                     again when she wakes or speaks, when the radar sees someone come, or at a touch, which also
+                     wakes her (a touch on the black screen does nothing else).
+
+Her Google sign-in is not done here: the person opens her panel's address in a browser once (as now), and her screen
+goes on with the keys it left.
 
 NINA_CONFIG_DIR: where panel.url and panel.token are (default ~/.config/nina; the tests set it).
 """
@@ -23,9 +32,10 @@ import urllib.request
 
 import gi
 
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import Gio, GLib, Gtk, WebKit2  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2  # noqa: E402
 
 try:
     gi.require_version("AyatanaAppIndicator3", "0.1")
@@ -37,7 +47,9 @@ APP_ID = "live.nina.ui"
 CONFIG = os.environ.get("NINA_CONFIG_DIR") or os.path.join(GLib.get_user_config_dir(), "nina")
 RETRY_S = 3
 HIDE_S = 5  # asleep, and her window untouched this long: it goes back to the tray
+IDLE_S = 300  # a kiosk: asleep, untouched, no one there this long: the screen goes black
 ACTIVITY = {"MOTION_NOTIFY", "BUTTON_PRESS", "KEY_PRESS", "SCROLL", "TOUCH_BEGIN"}
+PRESS = {"BUTTON_PRESS", "KEY_PRESS", "TOUCH_BEGIN"}
 
 WAITING = """<!doctype html><meta charset=utf-8><body style="background:#111;color:#ddd;font:16px sans-serif;
 display:flex;align-items:center;justify-content:center;height:90vh"><div>%s</div>"""
@@ -55,10 +67,18 @@ def panel():
     return (url, token) if url and token else (None, None)
 
 
+def kind(event):
+    return event.get_event_type().value_nick.upper().replace("-", "_")
+
+
 class App(Gtk.Application):
-    def __init__(self):
+    def __init__(self, kiosk=False, idle=IDLE_S):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
-        self.win = self.view = self.tray = None
+        self.kiosk, self.idle = kiosk, idle
+        self.win = self.view = self.tray = self.black = None
+        self.lit = 0.0  # a kiosk: the last reason its screen is on (monotonic): she woke or spoke, someone came
+        self.there = False  # a kiosk: the radar sees someone (her presence events: arrived, near; left)
+        self.streams = 0  # her event stream's connections: a second is her panel started again (a new version)
         self.loaded = False
         self.awake = None  # as her panel last said
         self.woke = False  # her window is on screen because she woke (not because the person opened it)
@@ -78,13 +98,30 @@ class App(Gtk.Application):
         self.win.set_icon_name(APP_ID)
         self.view = WebKit2.WebView()
         self.view.connect("load-failed", self.on_load_failed)
-        self.win.add(self.view)
+        self.black = Gtk.EventBox()  # a kiosk's black screen, over her page
+        css = Gtk.CssProvider()
+        css.load_from_data(b".nina-black { background: #000; }")
+        self.black.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.black.get_style_context().add_class("nina-black")
+        self.black.set_no_show_all(True)
+        box = Gtk.Overlay()
+        box.add(self.view)
+        box.add_overlay(self.black)
+        self.win.add(box)
         self.win.connect("delete-event", self.on_close)
-        for w in (self.win, self.view):
+        for w in (self.win, self.view, self.black):
             w.connect("event", self.on_input)
-        self.view.show()
+        box.show_all()
         self.hold()  # the application lives in the tray while its window is hidden
-        if Indicator is not None:
+        if self.kiosk:  # the whole screen: fullscreen, and its size too where nothing manages windows
+            mon = Gdk.Display.get_default().get_monitor(0).get_geometry()
+            self.win.set_default_size(mon.width, mon.height)
+            self.win.move(mon.x, mon.y)
+            self.win.set_decorated(False)
+            self.win.fullscreen()
+            self.win.present()
+            self.lit = time.monotonic()
+        elif Indicator is not None:
             self.tray = Indicator.Indicator.new(APP_ID, APP_ID, Indicator.IndicatorCategory.APPLICATION_STATUS)
             self.tray.set_title("Nina")
             self.tray.set_status(Indicator.IndicatorStatus.ACTIVE)
@@ -100,7 +137,7 @@ class App(Gtk.Application):
             self.tray.set_secondary_activate_target(menu.get_children()[0])  # a middle click shows her
         self.load()
         threading.Thread(target=self.listen, daemon=True).start()
-        GLib.timeout_add(500, self.maybe_hide)
+        GLib.timeout_add(500, self.maybe_blank if self.kiosk else self.maybe_hide)
 
     def listen(self):
         """Her state, from her panel's event stream (in its own thread; each change handed to the main loop)."""
@@ -110,20 +147,29 @@ class App(Gtk.Application):
                 try:
                     req = urllib.request.Request(url + "/api/events", headers={"Authorization": "Bearer " + token})
                     with urllib.request.urlopen(req) as r:
-                        kind = ""
+                        self.streams += 1
+                        if self.streams > 1:  # her panel again after a break: her page anew (a new version)
+                            GLib.idle_add(self.retry)
+                        ev = ""
                         for raw in r:
                             line = raw.decode("utf-8", "replace").rstrip("\r\n")
                             if line.startswith("event:"):
-                                kind = line[6:].strip()
-                            elif line.startswith("data:") and kind == "status":
-                                awake = bool(json.loads(line[5:]).get("awake"))
-                                GLib.idle_add(self.on_status, awake)
+                                ev = line[6:].strip()
+                            elif line.startswith("data:") and ev == "status":
+                                GLib.idle_add(self.on_status, json.loads(line[5:]))
+                            elif line.startswith("data:") and ev == "ev" and '"presence"' in line:
+                                d = json.loads(line[5:])
+                                if d.get("ev") == "presence":
+                                    GLib.idle_add(self.on_presence, d.get("kind", ""))
                 except (OSError, ValueError):
                     pass
             time.sleep(RETRY_S)
 
-    def on_status(self, awake):
-        if awake and not self.awake and not self.win.get_visible():
+    def on_status(self, status):
+        awake = bool(status.get("awake"))
+        if self.kiosk and (awake or status.get("speaking")):
+            self.light()
+        if awake and not self.awake and not self.win.get_visible() and not self.kiosk:
             self.woke = True
             self.win.present()
         if not awake and self.awake:
@@ -131,10 +177,46 @@ class App(Gtk.Application):
         self.awake = awake
         return False
 
-    def on_input(self, _w, event):
-        if event.get_event_type().value_nick.upper().replace("-", "_") in ACTIVITY:
-            self.touched = time.monotonic()
+    def on_presence(self, what):
+        self.there = what in ("arrived", "near")
+        if self.kiosk:
+            self.lit = time.monotonic()  # someone left: black --idle after, not at once
+            if self.there:
+                self.light()
         return False
+
+    def on_input(self, _w, event):
+        k = kind(event)
+        if k not in ACTIVITY:
+            return False
+        self.touched = time.monotonic()
+        if self.black.get_visible():  # the black screen: a touch lights it and wakes her, and does nothing else
+            self.light()
+            if k in PRESS:
+                threading.Thread(target=self.do, args=("wake",), daemon=True).start()
+            return True
+        return False
+
+    def do(self, action):
+        """One of her panel's actions (POST /api/do), with the token."""
+        url, token = panel()
+        if url:
+            req = urllib.request.Request(url + "/api/do", data=json.dumps({"action": action}).encode(), method="POST",
+                                         headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+            try:
+                urllib.request.urlopen(req, timeout=5).close()
+            except OSError:
+                pass
+
+    def light(self):
+        self.lit = time.monotonic()
+        self.black.hide()
+
+    def maybe_blank(self):
+        if not self.black.get_visible() and self.awake is not True and not self.there \
+                and time.monotonic() - max(self.lit, self.touched, self.slept) >= self.idle:
+            self.black.show()
+        return True
 
     def maybe_hide(self):
         if self.woke and self.awake is False and self.win.get_visible() \
@@ -191,6 +273,8 @@ class App(Gtk.Application):
             return False
 
     def on_close(self, *_):
+        if self.kiosk:  # her screen on a kiosk: nothing closes it
+            return True
         if not self.tray_shown():  # no tray to come back from: closing ends it
             self.quit_all()
             return False
@@ -213,4 +297,10 @@ class App(Gtk.Application):
 
 if __name__ == "__main__":
     GLib.set_prgname(APP_ID)  # its windows' class: the desktop entry's name (live.nina.ui.desktop)
-    sys.exit(App().run(sys.argv))
+    argv = sys.argv[:]
+    idle = IDLE_S
+    if "--idle" in argv:
+        i = argv.index("--idle")
+        idle = float(argv[i + 1])
+        del argv[i:i + 2]
+    sys.exit(App(kiosk="--kiosk" in argv, idle=idle).run(argv))

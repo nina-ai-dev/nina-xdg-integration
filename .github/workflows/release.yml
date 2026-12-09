@@ -11,6 +11,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: packaging/build-deb.sh "${GITHUB_REF_NAME#v}" out
-      - run: tests/run.sh ubuntu:24.04 out/nina-ui_*_all.deb | tee log && grep -qx PASS log
+      - run: tests/run.sh ubuntu:24.04 out/nina-ui_*_all.deb | tee log && [ "$(grep -cx PASS log)" = 2 ]
       - env: {GH_TOKEN: "${{ github.token }}"}
         run: gh release create "$GITHUB_REF_NAME" out/*.deb --title "$GITHUB_REF_NAME" --notes "nina-ui: Nina's window on a GNOME desktop (needs nina-core)" || gh release upload "$GITHUB_REF_NAME" out/*.deb --clobber

@@ -22,6 +22,12 @@ her voice, rules and settings are nina-core's.
 - **She brings it up:** it listens to her in the background (her panel's event stream, with the token). When she
   wakes, her window comes on screen; when she is asleep again and no one has touched it for 5 seconds, it goes back to
   the tray. A window the person opened themselves stays until they close it.
+- **A kiosk** (`nina-ui --kiosk [--idle SECONDS]`, a wall panel's session: `cage -- nina-ui --kiosk`): her panel
+  fullscreen, always there, nothing closes it. The screen goes black when she is asleep, no one has touched it for
+  `--idle` seconds (300) and the radar sees no one; it lights when she wakes or speaks, when someone comes, or at a
+  touch, which also wakes her. When her panel starts again (a new version), her page is loaded anew.
+- **Her Google sign-in** is done once in a browser at her panel's address; the window and the kiosk go on with the keys
+  it left.
 - **No tray** (no AppIndicator extension in the top bar, or it is off): closing the window ends it, so she is never
   hidden where nothing shows her.
 
@@ -48,6 +54,10 @@ The test runs with stand-ins for her panel (its token, as nina-core's) and for t
 8. a window the person opened stays while she sleeps;
 9. Quit from the tray ends it;
 10. with no tray host in the top bar, closing the window ends it.
+
+The kiosk's test (`tests/test_kiosk.py`, Xvfb at 1024x600): fullscreen and nothing closes it; black when she sleeps,
+untouched, no one there; a touch lights it and wakes her (with the token) and does nothing else; she wakes: lit while she
+is awake; someone comes: lit while they stay, black --idle after they leave; her panel started again: her page anew.
 
 Passed on Ubuntu 22.04, 24.04 and 26.04 (2026-12-09).
 
