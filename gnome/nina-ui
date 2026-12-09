@@ -116,8 +116,21 @@ class App(Gtk.Application):
     def hide(self):
         self.win.hide()
 
+    def tray_shown(self):
+        """A tray host in the top bar now (GNOME's AppIndicator extension; it is off while the screen is locked)."""
+        if self.tray is None:
+            return False
+        bus = self.get_dbus_connection()
+        try:
+            owner = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+                                  GLib.Variant("(s)", ("org.kde.StatusNotifierWatcher",)), GLib.VariantType("(b)"),
+                                  Gio.DBusCallFlags.NONE, 2000, None)
+            return owner.unpack()[0]
+        except GLib.Error:
+            return False
+
     def on_close(self, *_):
-        if self.tray is None:  # no tray to come back from
+        if not self.tray_shown():  # no tray to come back from: closing ends it
             self.quit_all()
             return False
         self.win.hide()

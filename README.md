@@ -19,7 +19,8 @@ her voice, rules and settings are nina-core's.
 - **The token:** the window opens her panel once with `?token=`; the panel keeps it as a cookie and goes on without it.
   "Open in a browser" from the tray does the same in the browser.
 - **One window per account:** opening it again shows the one there.
-- **No tray** (a desktop without the AppIndicator extension): closing the window ends it.
+- **No tray** (no AppIndicator extension in the top bar, or it is off): closing the window ends it, so she is never
+  hidden where nothing shows her.
 
 The stack is the one in the archive on Ubuntu 22.04, 24.04 and 26.04 and on Debian 12: GTK 4 has no tray, and the
 AppIndicator library is GTK 3's.
@@ -39,6 +40,8 @@ The test runs with stand-ins for her panel (its token, as nina-core's) and for t
 3. closing the window hides it; it keeps running in the tray;
 4. opened again from the app grid, the same window is shown and no second one starts;
 5. Quit from the tray ends it.
+
+6. with no tray host in the top bar, closing the window ends it.
 
 Passed on Ubuntu 22.04, 24.04 and 26.04 (2026-12-09).
 

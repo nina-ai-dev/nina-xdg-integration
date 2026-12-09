@@ -8,6 +8,7 @@ with a cookie) and the top bar's tray host (a StatusNotifierWatcher, as GNOME's 
   3. its window's close hides it: still running, in the tray
   4. opened again from the app grid: the same one shown, no second
   5. Quit from the tray: it ends
+  6. CONTROL: no tray host in the top bar: closing its window ends it (never hidden where nothing shows it)
 """
 import http.server
 import os
@@ -141,4 +142,16 @@ print("ok 4 opened again from the app grid: the same window shown, one running")
 action("quit")
 ui.wait(timeout=10)
 print("ok 5 Quit: it ended (exit %d)" % ui.returncode)
+
+# the tray host leaves: its name given up, as GNOME's extension does when it is turned off (a locked screen)
+bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
+              GLib.Variant("(s)", ("org.kde.StatusNotifierWatcher",)), None, Gio.DBusCallFlags.NONE, 2000, None)
+ui = subprocess.Popen(["/usr/bin/nina-ui"], env=env)
+wait("its window shown, no tray host", visible)
+action("close-window")
+try:
+    ui.wait(timeout=10)
+except subprocess.TimeoutExpired:
+    sys.exit("FAIL: no tray host, and closing its window hid it")
+print("ok 6 CONTROL: no tray host: closing its window ended it")
 print("PASS")
