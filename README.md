@@ -64,4 +64,4 @@ Passed on Ubuntu 22.04, 24.04 and 26.04 (2026-12-09).
 ## Licence
 
 Anti-Capitalist Software License v1.4 (LICENSE). Nina's portrait (the icon) is from
-[nina-ha-integration](https://github.com/nina-ai-dev/nina-ha-integration)'s kiosk.
+[nina-kiosk](https://github.com/nina-ai-dev/nina-kiosk).
