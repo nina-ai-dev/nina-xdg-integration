@@ -11,6 +11,8 @@ with a cookie) and the top bar's tray host (a StatusNotifierWatcher, as GNOME's 
   6. she sleeps: her window goes back to the tray HIDE_S later, not before
   7. she sleeps while the person moves the mouse in her window: it stays; HIDE_S after they stop, it goes
   8. CONTROL: opened by the person while she sleeps: it stays (only a window she brought up goes by itself)
+  8b. a page her panel opens in a new window (her setup's guide: window.open; a link with target=_blank) goes to the
+     person's browser; CONTROL: about:blank opens nothing, and her own page stays in her window
   9. Quit from the tray: it ends
   10. CONTROL: no tray host in the top bar: closing its window ends it (never hidden where nothing shows it)
 """
@@ -28,7 +30,7 @@ TOKEN = "f" * 64
 PORT = 18770
 seen = []  # her panel's requests: (path, cookie)
 awake = threading.Condition()
-state = {"awake": False, "n": 0}  # her state, as the test sets it; n counts the changes
+state = {"awake": False, "n": 0, "open": b""}  # her state, as the test sets it; n counts the changes; open: for her page
 HIDE_S = 5
 
 
@@ -67,8 +69,14 @@ class Panel(http.server.BaseHTTPRequestHandler):
             self.send_header("Set-Cookie", "nina_panel=%s; Path=/; HttpOnly; SameSite=Strict" % TOKEN)
             self.send_header("Location", "/")
             self.end_headers()
+        elif self.path == "/api/open" and "nina_panel=" + TOKEN in cookie:  # what her page opens next (once)
+            body, state["open"] = state["open"], b""
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body or b"{}")
         elif "nina_panel=" + TOKEN in cookie:
-            body = b"<!doctype html><title>her panel</title><h1>Nina</h1>"
+            body = PAGE
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
@@ -80,6 +88,14 @@ class Panel(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+
+# her page: what the test asks it to open, as her setup's guide does (window.open, a tab named nina-setup) or as a link
+PAGE = b"""<!doctype html><title>her panel</title><h1>Nina</h1><script>
+setInterval(() => fetch('/api/open').then(r => r.json()).then(o => {
+  if (o.how === 'window') window.open(o.url, 'nina-setup');
+  if (o.how === 'link') { const a = document.createElement('a'); a.href = o.url; a.target = '_blank'; document.body.append(a); a.click(); }
+}), 300);
+</script>"""
 
 WATCHER = """<node><interface name="org.kde.StatusNotifierWatcher">
 <method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
@@ -139,7 +155,35 @@ watcher(bus)
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Panel)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 cfg = tempfile.mkdtemp()
-env = dict(os.environ, NINA_CONFIG_DIR=cfg, GDK_BACKEND="x11", WEBKIT_DISABLE_COMPOSITING_MODE="1")
+# the person's browser: a stand-in that notes what it was given (the default for http and https)
+xdg = tempfile.mkdtemp()
+opened = os.path.join(xdg, "opened")
+os.makedirs(os.path.join(xdg, "data", "applications"))
+os.makedirs(os.path.join(xdg, "config"))
+with open(os.path.join(xdg, "browser.sh"), "w") as f:
+    f.write('#!/bin/sh\necho "$1" >> %s\n' % opened)
+os.chmod(os.path.join(xdg, "browser.sh"), 0o755)
+with open(os.path.join(xdg, "data", "applications", "stand-in-browser.desktop"), "w") as f:
+    f.write("[Desktop Entry]\nType=Application\nName=Browser\nExec=%s %%u\n"
+            "MimeType=x-scheme-handler/http;x-scheme-handler/https;\n" % os.path.join(xdg, "browser.sh"))
+with open(os.path.join(xdg, "config", "mimeapps.list"), "w") as f:
+    f.write("[Default Applications]\nx-scheme-handler/http=stand-in-browser.desktop\n"
+            "x-scheme-handler/https=stand-in-browser.desktop\n")
+env = dict(os.environ, NINA_CONFIG_DIR=cfg, GDK_BACKEND="x11", WEBKIT_DISABLE_COMPOSITING_MODE="1",
+           XDG_DATA_HOME=os.path.join(xdg, "data"), XDG_CONFIG_HOME=os.path.join(xdg, "config"))
+
+
+def browser_got():
+    try:
+        with open(opened) as f:
+            return [line.strip() for line in f if line.strip()]
+    except OSError:
+        return []
+
+
+def her_page_opens(how, url):
+    state["open"] = ('{"how": "%s", "url": "%s"}' % (how, url)).encode()
+    wait("her page asked to open it", lambda: state["open"] == b"", secs=5)
 
 ui = subprocess.Popen(["/usr/bin/nina-ui"], env=env)
 wait("its window shown", visible)
@@ -209,6 +253,19 @@ time.sleep(HIDE_S + 3)
 if not visible():
     sys.exit("FAIL: CONTROL: the window the person opened went by itself")
 print("ok 8 CONTROL: opened by the person while she sleeps: it stayed %ds" % (HIDE_S + 3))
+
+her_page_opens("window", "about:blank")
+time.sleep(2)
+if browser_got():
+    sys.exit("FAIL: CONTROL: about:blank went to the browser: %s" % browser_got())
+her_page_opens("window", "https://aistudio.example/step")
+wait("window.open: the page in the browser", lambda: "https://aistudio.example/step" in browser_got(), secs=10)
+her_page_opens("link", "https://accounts.example/signin?x=1")
+wait("a link to a new tab: the page in the browser", lambda: "https://accounts.example/signin?x=1" in browser_got(), secs=10)
+time.sleep(1)
+if len(browser_got()) != 2 or not visible():
+    sys.exit("FAIL: the browser got %s; her window shown: %s" % (browser_got(), visible()))
+print("ok 8b her page's new windows and tabs: in the browser, once each; CONTROL: about:blank, nothing; her window stays hers")
 
 action("quit")
 ui.wait(timeout=10)

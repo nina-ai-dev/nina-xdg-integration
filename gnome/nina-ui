@@ -98,6 +98,13 @@ class App(Gtk.Application):
         self.win.set_icon_name(APP_ID)
         self.view = WebKit2.WebView()
         self.view.connect("load-failed", self.on_load_failed)
+        # a page her panel opens in a new window or tab (her setup's guide: Google's pages, its sign-in; a link with
+        # target=_blank) goes to the person's own browser: a web view opens no second window, and it was nothing at all
+        # (the user, 2026-12-10, the NUC: "Open the page" did not react). Her guide opens its tab after its call to her
+        # panel returns, no longer in the click: windows opened by script are let through, to the browser only
+        self.view.get_settings().set_javascript_can_open_windows_automatically(True)
+        self.view.connect("create", self.on_new_window)
+        self.view.connect("decide-policy", self.on_policy)
         self.black = Gtk.EventBox()  # a kiosk's black screen, over her page
         css = Gtk.CssProvider()
         css.load_from_data(b".nina-black { background: #000; }")
@@ -288,7 +295,28 @@ class App(Gtk.Application):
     def browser(self):
         url, token = panel()
         if url:
-            Gio.AppInfo.launch_default_for_uri(url + "/?token=" + token, None)
+            self.outside(url + "/?token=" + token)
+
+    def outside(self, uri):
+        """The page in the person's own browser, brought to the front (the display's launch context: on Wayland its
+        activation token; without it the browser may open the page behind the other windows). http and https only."""
+        if not uri or uri.split(":", 1)[0].lower() not in ("http", "https"):
+            return
+        try:
+            Gio.AppInfo.launch_default_for_uri(uri, Gdk.Display.get_default().get_app_launch_context())
+        except GLib.Error as e:
+            print("nina-ui: no browser opened %s: %s" % (uri.split("?", 1)[0], e.message), file=sys.stderr)
+
+    def on_new_window(self, _view, action):  # window.open: the browser, no window here (None)
+        self.outside(action.get_request().get_uri())
+        return None
+
+    def on_policy(self, _view, decision, kind):  # a link to a new window or tab: the browser
+        if kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
+            self.outside(decision.get_navigation_action().get_request().get_uri())
+            decision.ignore()
+            return True
+        return False
 
     def quit_all(self):
         self.release()
