@@ -47,6 +47,25 @@ except (ValueError, ImportError):
 APP_ID = "live.nina.ui"
 CONFIG = os.environ.get("NINA_CONFIG_DIR") or os.path.join(GLib.get_user_config_dir(), "nina")
 RETRY_S = 3
+# her page's new windows, handed to nina-ui (on_open_message): window.open of an http(s) page, and a click on a link to
+# a new tab; window.open of nothing or about:blank opens nothing (her guide's Sign in opens a blank tab first and, given
+# none, opens its page once her panel has answered)
+OPEN_JS = r"""(() => {
+  const post = (u) => window.webkit.messageHandlers.ninaOpen.postMessage(String(u));
+  const real = window.open;
+  window.open = function (url, ...rest) {
+    let u = "";
+    try { u = url ? new URL(String(url), location.href).href : ""; } catch (e) { u = ""; }
+    if (/^https?:/i.test(u)) { post(u); return null; }
+    if (!u || u === "about:blank") return null;
+    return real.call(window, url, ...rest);
+  };
+  document.addEventListener("click", (e) => {
+    const a = e.composedPath ? e.composedPath().find((n) => n.tagName === "A") : e.target.closest?.("a");
+    if (!a || a.target !== "_blank" || !/^https?:/i.test(a.href)) return;
+    e.preventDefault(); post(a.href);
+  }, true);
+})();"""
 # the browsers whose command line takes --new-window URL (outside)
 NEW_WINDOW = re.compile(r"chrom|firefox|msedge|microsoft-edge|brave|vivaldi|opera")
 HIDE_S = 5  # asleep, and her window untouched this long: it goes back to the tray
@@ -99,7 +118,15 @@ class App(Gtk.Application):
         self.win = Gtk.ApplicationWindow(application=self, title="Nina")
         self.win.set_default_size(1100, 760)
         self.win.set_icon_name(APP_ID)
-        self.view = WebKit2.WebView()
+        # her page's new windows, by its own hand (OPEN_JS): window.open and a link to a new tab come here as messages,
+        # whatever the web view does with new windows (on the NUC, Wayland, WebKitGTK 2.52: the sign-in's window.open
+        # reached neither "create" nor "decide-policy", the user 2026-12-10; the signals below stay for anything else)
+        ucm = WebKit2.UserContentManager()
+        ucm.register_script_message_handler("ninaOpen")
+        ucm.connect("script-message-received::ninaOpen", self.on_open_message)
+        ucm.add_script(WebKit2.UserScript(OPEN_JS, WebKit2.UserContentInjectedFrames.ALL_FRAMES,
+                                          WebKit2.UserScriptInjectionTime.START, None, None))
+        self.view = WebKit2.WebView.new_with_user_content_manager(ucm)
         self.view.connect("load-failed", self.on_load_failed)
         # a page her panel opens in a new window or tab (her setup's guide: Google's pages, its sign-in; a link with
         # target=_blank) goes to the person's own browser: a web view opens no second window, and it was nothing at all
@@ -323,6 +350,13 @@ class App(Gtk.Application):
             print("nina-ui: %s in the browser" % where, file=sys.stderr)
         except GLib.Error as e:
             print("nina-ui: no browser opened %s: %s" % (where, e.message), file=sys.stderr)
+
+    def on_open_message(self, _ucm, result):  # OPEN_JS: a page her panel opens
+        try:
+            uri = result.get_js_value().to_string()
+        except (AttributeError, GLib.Error):
+            return
+        self.outside(uri)
 
     def on_new_window(self, _view, action):  # window.open: the browser, no window here (None)
         self.outside(action.get_request().get_uri())
