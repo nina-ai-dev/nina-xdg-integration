@@ -25,6 +25,7 @@ NINA_CONFIG_DIR: where panel.url and panel.token are (default ~/.config/nina; th
 """
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -46,6 +47,8 @@ except (ValueError, ImportError):
 APP_ID = "live.nina.ui"
 CONFIG = os.environ.get("NINA_CONFIG_DIR") or os.path.join(GLib.get_user_config_dir(), "nina")
 RETRY_S = 3
+# the browsers whose command line takes --new-window URL (outside)
+NEW_WINDOW = re.compile(r"chrom|firefox|msedge|microsoft-edge|brave|vivaldi|opera")
 HIDE_S = 5  # asleep, and her window untouched this long: it goes back to the tray
 IDLE_S = 300  # a kiosk: asleep, untouched, no one there this long: the screen goes black
 ACTIVITY = {"MOTION_NOTIFY", "BUTTON_PRESS", "KEY_PRESS", "SCROLL", "TOUCH_BEGIN"}
@@ -298,14 +301,28 @@ class App(Gtk.Application):
             self.outside(url + "/?token=" + token)
 
     def outside(self, uri):
-        """The page in the person's own browser, brought to the front (the display's launch context: on Wayland its
-        activation token; without it the browser may open the page behind the other windows). http and https only."""
+        """The page in a new window of the person's own browser (the user, 2026-12-10: "we need a new window", not a
+        tab among theirs), brought to the front (the display's launch context: on Wayland its activation token).
+        Browsers that take --new-window (Chrome, Chromium, Firefox, Edge, Brave, Vivaldi, Opera) get it; any other
+        default browser, the page as it opens pages. http and https only."""
         if not uri or uri.split(":", 1)[0].lower() not in ("http", "https"):
             return
+        ctx = Gdk.Display.get_default().get_app_launch_context()
+        where = uri.split("?", 1)[0]
         try:
-            Gio.AppInfo.launch_default_for_uri(uri, Gdk.Display.get_default().get_app_launch_context())
+            app = Gio.AppInfo.get_default_for_uri_scheme(uri.split(":", 1)[0].lower())
+            exe = app.get_executable() if app else ""
+            if exe and NEW_WINDOW.search(os.path.basename(exe)):
+                Gio.AppInfo.create_from_commandline(
+                    GLib.shell_quote(exe) + " --new-window %u", app.get_name(),
+                    Gio.AppInfoCreateFlags.SUPPORTS_URIS | Gio.AppInfoCreateFlags.SUPPORTS_STARTUP_NOTIFICATION,
+                ).launch_uris([uri], ctx)
+                print("nina-ui: %s in a new window of %s" % (where, os.path.basename(exe)), file=sys.stderr)
+                return
+            Gio.AppInfo.launch_default_for_uri(uri, ctx)
+            print("nina-ui: %s in the browser" % where, file=sys.stderr)
         except GLib.Error as e:
-            print("nina-ui: no browser opened %s: %s" % (uri.split("?", 1)[0], e.message), file=sys.stderr)
+            print("nina-ui: no browser opened %s: %s" % (where, e.message), file=sys.stderr)
 
     def on_new_window(self, _view, action):  # window.open: the browser, no window here (None)
         self.outside(action.get_request().get_uri())

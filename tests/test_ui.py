@@ -93,6 +93,10 @@ class Panel(http.server.BaseHTTPRequestHandler):
 PAGE = b"""<!doctype html><title>her panel</title><h1>Nina</h1><script>
 setInterval(() => fetch('/api/open').then(r => r.json()).then(o => {
   if (o.how === 'window') window.open(o.url, 'nina-setup');
+  if (o.how === 'guide') { // her setup's Sign in: a blank tab first, the page given to it once her panel has answered
+    const w = window.open('about:blank', 'nina-setup');
+    fetch('/api/open').then(() => { if (w) w.location.href = o.url; else window.open(o.url, 'nina-setup'); });
+  }
   if (o.how === 'link') { const a = document.createElement('a'); a.href = o.url; a.target = '_blank'; document.body.append(a); a.click(); }
 }), 300);
 </script>"""
@@ -155,17 +159,18 @@ watcher(bus)
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Panel)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 cfg = tempfile.mkdtemp()
-# the person's browser: a stand-in that notes what it was given (the default for http and https)
+# the person's browser: a stand-in named as Chromium (it takes --new-window), that notes what it was given (the default
+# for http and https)
 xdg = tempfile.mkdtemp()
 opened = os.path.join(xdg, "opened")
 os.makedirs(os.path.join(xdg, "data", "applications"))
 os.makedirs(os.path.join(xdg, "config"))
-with open(os.path.join(xdg, "browser.sh"), "w") as f:
-    f.write('#!/bin/sh\necho "$1" >> %s\n' % opened)
-os.chmod(os.path.join(xdg, "browser.sh"), 0o755)
+with open(os.path.join(xdg, "chromium"), "w") as f:
+    f.write('#!/bin/sh\necho "$*" >> %s\n' % opened)
+os.chmod(os.path.join(xdg, "chromium"), 0o755)
 with open(os.path.join(xdg, "data", "applications", "stand-in-browser.desktop"), "w") as f:
     f.write("[Desktop Entry]\nType=Application\nName=Browser\nExec=%s %%u\n"
-            "MimeType=x-scheme-handler/http;x-scheme-handler/https;\n" % os.path.join(xdg, "browser.sh"))
+            "MimeType=x-scheme-handler/http;x-scheme-handler/https;\n" % os.path.join(xdg, "chromium"))
 with open(os.path.join(xdg, "config", "mimeapps.list"), "w") as f:
     f.write("[Default Applications]\nx-scheme-handler/http=stand-in-browser.desktop\n"
             "x-scheme-handler/https=stand-in-browser.desktop\n")
@@ -259,13 +264,16 @@ time.sleep(2)
 if browser_got():
     sys.exit("FAIL: CONTROL: about:blank went to the browser: %s" % browser_got())
 her_page_opens("window", "https://aistudio.example/step")
-wait("window.open: the page in the browser", lambda: "https://aistudio.example/step" in browser_got(), secs=10)
+wait("window.open: the page in the browser", lambda: "--new-window https://aistudio.example/step" in browser_got(), secs=10)
 her_page_opens("link", "https://accounts.example/signin?x=1")
-wait("a link to a new tab: the page in the browser", lambda: "https://accounts.example/signin?x=1" in browser_got(), secs=10)
+wait("a link to a new tab: the page in the browser", lambda: "--new-window https://accounts.example/signin?x=1" in browser_got(), secs=10)
+her_page_opens("guide", "https://accounts.example/o/oauth2/auth?client_id=x")
+wait("her guide's Sign in (a blank tab, then its page): the page in the browser",
+     lambda: "--new-window https://accounts.example/o/oauth2/auth?client_id=x" in browser_got(), secs=10)
 time.sleep(1)
-if len(browser_got()) != 2 or not visible():
+if len(browser_got()) != 3 or not visible():
     sys.exit("FAIL: the browser got %s; her window shown: %s" % (browser_got(), visible()))
-print("ok 8b her page's new windows and tabs: in the browser, once each; CONTROL: about:blank, nothing; her window stays hers")
+print("ok 8b her page's new windows and tabs (window.open, a link, her guide's blank tab given its page): each in a new browser window, once; CONTROL: about:blank alone, nothing; her window stays hers")
 
 action("quit")
 ui.wait(timeout=10)
