@@ -32,6 +32,13 @@ import threading
 import time
 import urllib.request
 
+# NVIDIA's own driver (X11): GStreamer cannot share WebKit's GL context there ("glGetString error 0x500"), and a video
+# (an embedded YouTube) deadlocks the web process: its main thread waits on GStreamer while a queue waits on an element
+# lock, and WebKit then ends it (SIGTRAP). Without WebKit's GL video sink the video plays (Pascal, driver 580, WebKitGTK
+# 2.50, 2026-12-10). Set before WebKit starts its web process, which inherits it; a person's own setting is kept
+if os.path.exists("/proc/driver/nvidia/version"):
+    os.environ.setdefault("WEBKIT_GST_DISABLE_GL_SINK", "1")
+
 import gi
 
 gi.require_version("Gdk", "3.0")
