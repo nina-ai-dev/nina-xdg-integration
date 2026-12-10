@@ -30,7 +30,7 @@ TOKEN = "f" * 64
 PORT = 18770
 seen = []  # her panel's requests: (path, cookie)
 awake = threading.Condition()
-state = {"awake": False, "n": 0, "open": b""}  # her state, as the test sets it; n counts the changes; open: for her page
+state = {"awake": False, "n": 0, "open": b"", "setup": False, "drop": False}  # her state, as the test sets it; n counts the changes; open: for her page
 HIDE_S = 5
 
 
@@ -44,6 +44,13 @@ class Panel(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         cookie = self.headers.get("Cookie", "")
         seen.append((self.path, cookie))
+        if self.path == "/api/state" and self.headers.get("Authorization") == "Bearer " + TOKEN:  # her setup mode
+            body = b'{"facts": {"settings": {"setup": {"only": %s}}}}' % (b"true" if state["setup"] else b"false")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/api/events":  # her state as an event stream: the token as a header (no page, no cookie)
             if self.headers.get("Authorization") != "Bearer " + TOKEN:
                 self.send_response(401)
@@ -55,6 +62,8 @@ class Panel(http.server.BaseHTTPRequestHandler):
             n = -1
             try:
                 while True:
+                    if state["drop"]:  # her restart: the stream ends
+                        return
                     with awake:
                         awake.wait_for(lambda: state["n"] != n, timeout=1)
                         if state["n"] == n:
@@ -290,4 +299,20 @@ try:
 except subprocess.TimeoutExpired:
     sys.exit("FAIL: no tray host, and closing its window hid it")
 print("ok 10 CONTROL: no tray host: closing its window ended it")
+
+state["setup"] = True
+seen.clear()
+ui = subprocess.Popen(["/usr/bin/nina-ui"], env=env)
+wait("its window shown in her setup", visible)
+wait("it asked her state", lambda: ("/api/state", "") in seen)
+time.sleep(3)
+if any(p.startswith("/?token=") or p == "/" for p, _ in seen):
+    sys.exit("FAIL: her first setup: her page loaded in the window: %s" % seen)
+state["setup"], state["drop"] = False, True  # she restarts with her keys
+wait("her restart: its stream again", lambda: sum(1 for p, _ in seen if p == "/api/events") >= 2, secs=20)
+state["drop"] = False
+wait("her keys in: her page in its window", lambda: any(p.startswith("/?token=") for p, _ in seen), secs=20)
+print("ok 11 her first setup: its window said where it is done, her page not loaded; restarted with her keys: her page")
+action("quit")
+ui.wait(timeout=10)
 print("PASS")

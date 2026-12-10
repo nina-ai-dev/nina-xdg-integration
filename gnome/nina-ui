@@ -23,6 +23,7 @@ goes on with the keys it left.
 
 NINA_CONFIG_DIR: where panel.url and panel.token are (default ~/.config/nina; the tests set it).
 """
+import html
 import json
 import os
 import re
@@ -77,6 +78,14 @@ WAITING = """<!doctype html><meta charset=utf-8><body style="background:#111;col
 display:flex;align-items:center;justify-content:center;height:90vh"><div>%s</div>"""
 
 
+SETUP = WAITING % """<div style="max-width:30em;text-align:center;line-height:1.5">
+<p style="font-size:1.3em">Nina&rsquo;s first setup is done in %s.</p>
+<p>There you sign in with Google and she makes her keys in your own Google projects. When it is done she starts
+again, and this window shows her.</p>
+<p><a href="%s" target="_blank" style="display:inline-block;margin-top:.6em;padding:.7em 1.4em;border-radius:8px;
+background:#3b82f6;color:#fff;text-decoration:none">Open her setup in %s</a></p></div>"""
+
+
 def panel():
     """Her panel's address and token, as her first start wrote them; (None, None) before."""
     try:
@@ -87,6 +96,22 @@ def panel():
     except OSError:
         return None, None
     return (url, token) if url and token else (None, None)
+
+
+def setup_mode(url, token):
+    """Her panel says she is in her first setup (no keys yet: setup.only), as her state has it; no answer: not."""
+    try:
+        req = urllib.request.Request(url + "/api/state", headers={"Authorization": "Bearer " + token})
+        with urllib.request.urlopen(req, timeout=3) as r:
+            return bool(json.load(r).get("facts", {}).get("settings", {}).get("setup", {}).get("only"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def browser_name():
+    """The person's default browser, by name ("Google Chrome"); "your browser" when there is none."""
+    app = Gio.AppInfo.get_default_for_uri_scheme("https")
+    return app.get_name() if app else "your browser"
 
 
 def kind(event):
@@ -274,6 +299,13 @@ class App(Gtk.Application):
             GLib.timeout_add_seconds(RETRY_S, self.retry)
             return
         self.loaded = True
+        if not self.kiosk and setup_mode(url, token):
+            # her first setup is done in the person's browser (the user, 2026-12-10: its Google sign-in from this
+            # window's page did not reach the browser on the NUC): said here, with the one button that opens it there.
+            # Her setup ends with her restart: her event stream again, and her page here (listen: retry)
+            link = html.escape(url + "/?token=" + token, quote=True)
+            self.view.load_html(SETUP % (browser_name(), link, browser_name()), url + "/")
+            return
         self.view.load_uri(url + "/?token=" + token)
 
     def retry(self):
