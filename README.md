@@ -3,9 +3,14 @@
 Nina on the Linux desktop: her window, `nina-ui`. GNOME first; KDE later.
 
 `nina-ui` is her panel in a window of its own. It comes from the app grid; closing it keeps her in the top bar's tray,
-where she opens again. It opens the panel of the account's own Nina, the `nina-core` package from
-[nina-live](https://github.com/nina-ai-dev/nina-live/tree/main/packaging/deb), with the account's token. Nothing else:
-her voice, rules and settings are nina-core's.
+where she opens again. It opens the panel of the account's own Nina, with the account's token. Nothing else: her voice,
+rules and settings are her core's.
+
+**Where it ships:** in nina-live's `nina-ui` package, together with her core
+([nina-live packaging/deb](https://github.com/nina-ai-dev/nina-live/tree/main/packaging/deb); nina-split step 7,
+2026-12-22). That package installs this window with `packaging/install-window.sh`, from this repository at a pinned
+commit. This repository releases no package of its own any more; its last standalone `nina-ui` was v0.1.5, and
+nina-live's nina-ui (0.7 and later) upgrades it.
 
 | | |
 |---|---|
@@ -39,7 +44,7 @@ AppIndicator library is GTK 3's.
 ```sh
 packaging/build-deb.sh 0.1.0 out/                    # out/nina-ui_0.1.0_all.deb
 tests/run.sh ubuntu:24.04 out/nina-ui_0.1.0_all.deb  # Docker: Xvfb and a D-Bus session of its own
-sudo apt install ./out/nina-ui_0.1.0_all.deb         # with nina-core
+# a package of the window alone, for the tests: what people install is nina-live's nina-ui (her core and this window)
 ```
 
 The test runs with stand-ins for her panel (its token, as nina-core's) and for the top bar's tray host:

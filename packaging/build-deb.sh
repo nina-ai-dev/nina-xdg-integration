@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# packaging/build-deb.sh VERSION OUT: nina-ui_VERSION_all.deb, Nina's window on a GNOME desktop. dpkg-deb only.
+# packaging/build-deb.sh VERSION OUT: nina-ui_VERSION_all.deb, Nina's window alone, for this repository's tests
+# (tests/run.sh). It is no longer released: the window ships in nina-live's nina-ui package, with her core (nina-split
+# step 7, 2026-12-22), installed by packaging/install-window.sh as here. dpkg-deb only.
 set -euo pipefail
 VERSION=${1:?VERSION}; OUT=${2:?OUT}
 A=$(cd "$(dirname "$0")/.." && pwd)
 R=$(mktemp -d); trap 'rm -rf "$R"' EXIT
-install -D -m 755 "$A/gnome/nina-ui" "$R/usr/bin/nina-ui"
-install -D -m 644 "$A/data/live.nina.ui.desktop" "$R/usr/share/applications/live.nina.ui.desktop"
-install -D -m 644 "$A/data/live.nina.ui-autostart.desktop" "$R/etc/xdg/autostart/live.nina.ui.desktop"
-(cd "$A/data/icons" && find hicolor -name '*.png' -exec install -D -m 644 {} "$R/usr/share/icons/{}" \;)
+"$A/packaging/install-window.sh" "$R"
 install -D -m 644 "$A/LICENSE" "$R/usr/share/doc/nina-ui/copyright"
 mkdir -p "$R/DEBIAN"
 cat > "$R/DEBIAN/control" <<C
@@ -18,7 +17,7 @@ Maintainer: nina-ai-dev <https://github.com/nina-ai-dev>
 Section: misc
 Priority: optional
 Installed-Size: $(du -sk "$R" | cut -f1)
-Depends: python3, python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, gir1.2-ayatanaappindicator3-0.1
+Depends: $("$A/packaging/install-window.sh" --depends)
 Recommends: nina-core, gnome-shell-extension-appindicator
 Homepage: https://github.com/nina-ai-dev/nina-xdg-integration
 Description: Nina's window on a GNOME desktop

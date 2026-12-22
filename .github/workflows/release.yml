@@ -1,17 +1,13 @@
-# A tag v*: nina-ui_VERSION_all.deb, tested, attached to the tag's release.
+# Retired (nina-split step 7, 2026-12-22): Nina's window ships in nina-live's nina-ui package, with her core (one
+# package for a Raspberry Pi 4 or a desktop: "nina-ui deb - core and webview pannel", the user). That package installs
+# the window with packaging/install-window.sh from this repository at a pinned commit. A tag here releases nothing; the
+# last standalone nina-ui was v0.1.5, and nina-live's nina-ui (0.7 and later) upgrades it.
 name: release
 on:
   push:
     tags: ["v*"]
-permissions:
-  contents: write
 jobs:
-  deb:
+  retired:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - run: packaging/build-deb.sh "${GITHUB_REF_NAME#v}" out
-      - run: tests/run.sh ubuntu:24.04 out/nina-ui_*_all.deb | tee log && [ "$(grep -cx PASS log)" = 2 ]
-      - env: {GH_TOKEN: "${{ github.token }}"}
-        run: |   # a block: the notes' "nina-ui: ..." is no YAML mapping
-          gh release create "$GITHUB_REF_NAME" out/*.deb --title "$GITHUB_REF_NAME" --notes "nina-ui: Nina's window on a GNOME desktop (needs nina-core)" || gh release upload "$GITHUB_REF_NAME" out/*.deb --clobber
+      - run: echo "::notice::nina-ui is released by nina-live (packaging/deb), not here" 
